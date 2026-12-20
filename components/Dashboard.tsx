@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, type MeResponse } from '@/lib/api';
 import { ago } from '@/lib/data';
+import { StandingCard } from './GetRanked';
 import { CountryOptions } from './Onboarding';
 import { useMe } from './Shell';
 
@@ -50,7 +51,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
 const STALE_MS = 24 * 3600e3;
 
-/** The design's status card row; only the Companion card exists for now (Portfolio comes with Phase 2). */
+/** The design's status card row: Companion and Leaderboard (Portfolio comes with Phase 2). */
 export function CompanionCard() {
   const me = useMe().me!;
   const active = me.devices.filter((d) => !d.revoked);
@@ -82,6 +83,7 @@ export function CompanionCard() {
           </>
         )}
       </div>
+      <StandingCard me={me} />
     </div>
   );
 }

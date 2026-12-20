@@ -39,13 +39,13 @@ test('upload: flags implausible days, request rates and rewritten history, not n
     { key: 'oldSmall', date: '2026-09-02', total: 105e6 }, // no digest: small growth → fine
     { key: 'recent', date: '2026-09-29', total: 900e6 },   // recent days grow freely
     { key: 'big', date: '2026-09-28', total: 2e9 },
-    { key: 'oldDigest', date: '2026-09-03', total: 51e6, evidence: ev(100, 900e3, 30e3, 'v1:' + '9'.repeat(64)) }, // any edit is caught
+    { key: 'oldDigest', date: '2026-09-03', total: 51e6, evidence: ev(100, 900e3, 30e3, 'v1:' + '9'.repeat(64)) }, // small growth with a new digest → fine
     { key: 'sameDigest', date: '2026-09-04', total: 50e6, evidence: ev(100, 900e3, 30e3, 'v1:' + '2'.repeat(64)) }, // unchanged re-sync
     { key: 'busy', date: '2026-09-27', total: 1e6, evidence: ev(25_000, 1000, 100) },
   ], existing, new Map([['2026-09-28', { tokens: 1.5e9, requests: 0 }]]), today);
   assert.equal(rejected.length, 0);
   assert.deepEqual(flags.map((f) => [f.rule, f.date]), [
-    ['history-rewrite', '2026-09-01'], ['history-rewrite', '2026-09-03'], ['daily-cap', '2026-09-28'], ['request-rate', '2026-09-27'],
+    ['history-rewrite', '2026-09-01'], ['daily-cap', '2026-09-28'], ['request-rate', '2026-09-27'],
   ]);
 });
 

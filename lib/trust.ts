@@ -71,13 +71,11 @@ export function checkUpload(incoming: Incoming[], existing: Map<string, Prior>, 
     day.tokens += r.total; day.requests += e?.requests ?? 0;
     daily.set(r.date, day);
 
-    // Past days don't change: readers dedupe by request, so a resumed session leaves the digest as is.
-    // A different digest with more tokens on an old day means the logs were edited after the fact.
+    // Old days can still grow a little (late-written logs, a resumed session, a collector update), so only
+    // a big jump on a day older than 3 days counts as rewritten history. Digest changes alone flagged honest users.
     const old = existing.get(r.key);
-    if (old && r.date < rewriteBefore && r.total > old.total) {
-      const sameScheme = old.digest && e && old.digest.split(':')[0] === e.digest.split(':')[0];
-      const rewritten = sameScheme ? old.digest !== e!.digest : r.total > old.total * 1.25 && r.total - old.total > 10e6;
-      if (rewritten) flags.push({ rule: 'history-rewrite', date: r.date, detail: `${r.date} changed after it was synced (${human(old.total)} → ${human(r.total)} tokens)` });
+    if (old && r.date < rewriteBefore && r.total > old.total * 1.25 && r.total - old.total > 10e6) {
+      flags.push({ rule: 'history-rewrite', date: r.date, detail: `${r.date} changed after it was synced (${human(old.total)} → ${human(r.total)} tokens)` });
     }
   });
   for (const [date, { tokens, requests }] of daily) {

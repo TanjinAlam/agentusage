@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api, type MeResponse, type Stats } from '@/lib/api';
 import { ago, compact, COUNTRY, fmt, PROVIDER_NAME, VERIFIERS, type Verifier } from '@/lib/data';
+import { GetRanked } from './GetRanked';
 import { ShareDialog } from './ShareDialog';
 import { LiveBadge } from './Leaderboard';
 import { PKG, useMe } from './Shell';
@@ -19,7 +20,7 @@ export function Profile() {
 }
 
 function ProfileView({ me, setMe }: { me: MeResponse; setMe: (m: MeResponse) => void }) {
-  const { user, devices, hasUsage, status, rankableFrom } = me;
+  const { user, devices, hasUsage } = me;
   const [stats, setStats] = useState<Stats | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -58,17 +59,7 @@ function ProfileView({ me, setMe }: { me: MeResponse; setMe: (m: MeResponse) => 
       </div>
       {error && <p role="alert" style={{ color: 'var(--danger)', fontSize: 14 }}>{error}</p>}
 
-      {status === 'new' && hasUsage && rankableFrom && (
-        <div role="status" style={{ padding: '12px 16px', background: 'var(--accent-soft)', borderRadius: 10, fontSize: 14 }}>
-          You'll join the ranking on {new Date(rankableFrom).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, or right away once you verify an account below.
-        </div>
-      )}
-      {status === 'review' && (
-        <div role="status" style={{ padding: '12px 16px', background: 'var(--partial-soft)', color: 'var(--partial)', borderRadius: 10, fontSize: 14 }}>
-          <strong style={{ fontWeight: 600 }}>Under review — not ranked for now.</strong>{' '}
-          {user.flags?.map((f) => f.detail).join('; ')}.
-        </div>
-      )}
+      <GetRanked me={me} />
 
       {stats && hasUsage && (
         <div className="row wrap-sm" style={{ gap: 12, padding: '12px 16px', border: '1px solid var(--border)', borderRadius: 10, background: '#fff' }}>
