@@ -36,6 +36,13 @@ export function handleCandidates(h: string, displayName = ''): string[] {
   return [...new Set(out.filter((c) => c && c !== h && !handleProblem(c)))];
 }
 
+/** A starting handle for someone who never picked one, from their name, else their email's local part. */
+export function autoHandle(displayName: string, email = ''): string {
+  const slug = (t: string) => t.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
+  const h = [slug(displayName), slug(email.split('@')[0])].find((c) => c.length >= 3 && !handleProblem(c));
+  return h ?? 'builder';
+}
+
 /** URL-friendly title. Titles in non-Latin scripts fall back to "post"; the stable post ID makes URLs unique. */
 export function slugify(title: string): string {
   return title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80).replace(/-$/, '') || 'post';

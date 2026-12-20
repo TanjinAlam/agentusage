@@ -2,14 +2,14 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { AnyBulkWriteOperation } from 'mongodb';
 import {
-  ago, board, COUNTRY, isoDay, modelFamily, periodRange, PROVIDERS, sampleDevs, VERIFIERS, WATER_MIN,
-  type Dev, type Filters, type Period, type Verifier,
+  ago, board, COUNTRY, isoDay, modelFamily, modelRows, periodRange, PROVIDERS, sampleDevs, VERIFIERS, WATER_MIN,
+  type Dev, type Filters, type ModelRow, type Period, type Verifier,
 } from './data.ts';
 import { checkUpload, LIMITS, readEvidence, usageRatioOutlier, verifyClaude, verifyCodex, verifyCursor, VerifyError, type Flag, type Incoming, type Verification } from './trust.ts';
 import { claims, cliLogins, devices, ensureIndexes, fingerprints, notifications, profiles, records, type Profile, type UsageRecord } from './db.ts';
 import { checkClient, PACKAGE, versionLess } from './client-integrity.ts';
 import { body, fail, HttpError, json, requireAdmin, requireProfile, sessionProfile, sha, type Route } from './http.ts';
-import { communityRoutes } from './community-api.ts';
+import { communityRoutes, ensureHandle } from './community-api.ts';
 import { rankingRoutes } from './rankings-api.ts';
 import { toolkitRoutes } from './toolkit-api.ts';
 import { GOALS } from './community.ts';
@@ -152,7 +152,11 @@ export async function stats(u: Profile) {
     livePct: all.total ? Math.round((sumWhere((r) => !!(r.live || r.verified)) / all.total) * 100) : 0,
     evidencePct: all.total ? Math.round((sumWhere((r) => r.digest !== undefined || !!r.verified) / all.total) * 100) : 0,
   };
-  return { month, all, daily, coverage, monthLabel: periodRange('month').label, evidence };
+  const byModel = Object.fromEntries((['day', 'week', 'month', 'all'] as const).map((p) => {
+    const { from, to } = periodRange(p);
+    return [p, modelRows(mine, from, to)];
+  })) as Record<Period, ModelRow[]>;
+  return { month, all, daily, coverage, monthLabel: periodRange('month').label, evidence, byModel };
 }
 
 async function me(u: Profile) {
@@ -352,6 +356,7 @@ const routes: Route[] = [
     });
     if (ops.length) await records.bulkWrite(ops, { ordered: false });
     const u = (await profiles.findOne({ _id: d.userId }))!;
+    if (!u.handle && ops.length) u.handle = await ensureHandle(u); // CLI-only users still get a profile page
     const fresh = flagDetails(u, flags);
     if (fresh.length) await profiles.updateOne({ _id: u._id }, { $push: { flags: { $each: fresh } } });
     await devices.updateOne({ _id: d._id }, { $set: { lastSync: now, version: client.version ?? String(incomingRaw[0]?.collector_version ?? d.version).slice(0, 20) } });

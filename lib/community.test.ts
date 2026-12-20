@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commentRecipients, feedQuery, handleCandidates, handleProblem, normalizeHandle, slugify, DAY } from './community.ts';
+import { autoHandle, commentRecipients, feedQuery, handleCandidates, handleProblem, normalizeHandle, slugify, DAY } from './community.ts';
 import { excerpt, readMinutes, render, renderComment, sanitize } from './richtext.ts';
 
 test('handles: format rules and reserved names', () => {
@@ -86,4 +86,13 @@ test('comments: escaped text with links, inline code and code blocks', () => {
     '<p>Try &lt;b&gt;this&lt;/b&gt;: <a href="https://example.com/a?b=1&amp;c=2" rel="nofollow ugc noopener" target="_blank">https://example.com/a?b=1&amp;c=2</a>.</p>' +
     '<p>Use <code>npx x</code> then</p><pre><code>rm -rf &lt;dir&gt;</code></pre>');
   assert.ok(!renderComment('javascript:alert(1) <img src=x onerror=alert(1)>').includes('<img'));
+});
+
+test('autoHandle: a valid handle from the name, else the email, else a fallback', () => {
+  assert.equal(autoHandle('Ridom Rayhan'), 'ridom-rayhan');
+  assert.equal(autoHandle('Md. Mahinur Alam'), 'md-mahinur-alam');
+  assert.equal(autoHandle('José Núñez'), 'jose-nunez');
+  assert.equal(autoHandle('রিদম', 'ridom.r@example.com'), 'ridom-r');
+  assert.equal(autoHandle('Admin', 'x@example.com'), 'builder'); // reserved name, short email
+  for (const n of ['Ridom Rayhan', 'A Very Long Display Name That Goes On And On']) assert.equal(handleProblem(autoHandle(n)), null);
 });

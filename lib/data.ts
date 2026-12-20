@@ -104,6 +104,19 @@ export function periodRange(p: Period, now = new Date()): { from: string; to: st
   return { from: '', to, label: 'All time since launch' };
 }
 
+export type ModelRow = { model: string; tokens: number; lastUsed: string };
+/** Tokens per model in [from, to] with the last day each was used, most tokens first. Dates are inclusive UTC days. */
+export function modelRows(recs: { model: string; date: string; total: number }[], from: string, to: string): ModelRow[] {
+  const m = new Map<string, ModelRow>();
+  for (const r of recs) {
+    if (r.date < from || r.date > to || !r.total) continue;
+    const x = m.get(r.model) ?? { model: r.model, tokens: 0, lastUsed: r.date };
+    x.tokens += r.total; if (r.date > x.lastUsed) x.lastUsed = r.date;
+    m.set(r.model, x);
+  }
+  return [...m.values()].sort((a, b) => b.tokens - a.tokens);
+}
+
 export function ago(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return 'never';
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 6e4));
