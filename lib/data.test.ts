@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { board, compact, modelFamily, handleOf, periodRange, sampleDevs, snapshot, type Dev } from './data.ts';
+import { board, compact, modelFamily, modelRows, handleOf, periodRange, sampleDevs, snapshot, type Dev } from './data.ts';
 
 const all = { period: 'month', country: '', provider: '', model: '' } as const;
 
@@ -78,4 +78,13 @@ test('rows carry the profession, empty when not chosen', () => {
   const dev: Dev = { id: 'u1', name: 'A', country: 'BD', profession: 'devops-engineer', sync: '', u: { 'codex|gpt': 3 } };
   assert.equal(board(all, [dev])[0].profession, 'devops-engineer');
   assert.equal(board(all, [{ ...dev, profession: undefined }])[0].profession, '');
+});
+
+test('modelRows: tokens and last-used day per model inside the range', () => {
+  const recs = [
+    { model: 'claude-opus-5-5', date: '2026-12-20', total: 10 }, { model: 'claude-opus-5-5', date: '2026-12-18', total: 5 },
+    { model: 'claude-fable-5-2', date: '2026-12-10', total: 40 }, { model: 'gpt-6.2-sol', date: '2026-12-19', total: 0 },
+  ];
+  assert.deepEqual(modelRows(recs, '2026-12-14', '2026-12-20'), [{ model: 'claude-opus-5-5', tokens: 15, lastUsed: '2026-12-20' }]);
+  assert.deepEqual(modelRows(recs, '', '2026-12-20').map((r) => r.model), ['claude-fable-5-2', 'claude-opus-5-5']);
 });

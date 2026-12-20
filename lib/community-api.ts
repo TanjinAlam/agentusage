@@ -10,7 +10,7 @@ import {
 } from './db.ts';
 import { body, clientIp, fail, json, limit, newId, requireAdmin, requireAuthor, requireProfile, sessionProfile, type Route } from './http.ts';
 import {
-  avatarColor, commentRecipients, feedQuery, handleCandidates, handleProblem, initials, MAX_TAGS, normalizeHandle,
+  autoHandle, avatarColor, commentRecipients, feedQuery, handleCandidates, handleProblem, initials, MAX_TAGS, normalizeHandle,
   PROJECT_ROLE, PROJECT_STATUS, slugify, TAGS, type FeedSort,
 } from './community.ts';
 import { ASSET_SRC, emptyDoc, excerpt, isEmpty, plainText, readMinutes, render, renderComment, safeUrl, sanitize } from './richtext.ts';
@@ -37,6 +37,23 @@ export async function handleStatus(raw: string, viewerId?: string, displayName =
   const candidates = handleCandidates(handle, displayName);
   const used = new Set((await profiles.find({ handle: { $in: candidates } }, { projection: { handle: 1 } }).toArray()).map((p) => p.handle));
   return { handle, available: false, problem: null, suggestions: candidates.filter((c) => !used.has(c)).slice(0, 3) };
+}
+
+/** Give a profile without a handle one (base, base-2, base-3…), so its leaderboard row links to a profile page. */
+export async function ensureHandle(u: Profile): Promise<string> {
+  if (u.handle) return u.handle;
+  const base = autoHandle(u.displayName, u.email);
+  for (let i = 1; i <= 50; i++) {
+    const handle = i === 1 ? base : `${base}-${i}`;
+    if (await profiles.findOne({ handle }, { projection: { _id: 1 } })) continue;
+    try {
+      const r = await profiles.updateOne({ _id: u._id, handle: { $exists: false } }, { $set: { handle } });
+      return r.modifiedCount ? handle : (await profiles.findOne({ _id: u._id }))?.handle ?? handle;
+    } catch (e) {
+      if ((e as { code?: number }).code !== 11000) throw e; // taken in a race: try the next one
+    }
+  }
+  return fail(409, 'Could not pick a handle'); // ponytail: 50 same-name users; a random suffix if that ever happens
 }
 
 // ---- images ----

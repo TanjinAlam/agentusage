@@ -12,6 +12,8 @@ import { stats } from '@/lib/server';
 import { ago, compact, fmt, isoDay, PROVIDER_NAME, sharePath, VERIFIERS, type Provider, type Verifier } from '@/lib/data';
 import { fmtLitresRange, outputEquivalent, summarize, usd, waterRange } from '@/lib/usage-value';
 import { Avatar, Icon } from '@/components/ui';
+import { SegLinks } from '@/components/Rankings';
+import { modelName } from '@/lib/rankings';
 import { ShareButton } from '@/components/PublicProfileShare';
 
 export const dynamic = 'force-dynamic';
@@ -44,6 +46,8 @@ async function publicUsage(userId: string) {
 }
 
 const day = (d: string) => shortDate(d).replace(`, ${new Date().getUTCFullYear()}`, '');
+const MODEL_PERIODS = [['day', 'Today'], ['week', '7 days'], ['month', 'This month'], ['all', 'All time']] as const;
+const lastUsed = (d: string) => { const t = isoDay(new Date()); return d === t ? 'Today' : d === isoDay(new Date(Date.now() - 864e5)) ? 'Yesterday' : day(d); };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const linkText = (u: string) => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
 const statusText = (x: ProjectView) => (x.status === 'shipped' && x.shippedAt ? `Shipped ${monthYear(x.shippedAt)}` : x.statusLabel);
@@ -60,7 +64,7 @@ const tabStyle = (on: boolean): CSSProperties => ({
 });
 
 export default async function Page({ params, searchParams }: {
-  params: Promise<{ handle: string }>; searchParams: Promise<{ tab?: string | string[] }>;
+  params: Promise<{ handle: string }>; searchParams: Promise<{ tab?: string | string[]; models?: string | string[] }>;
 }) {
   const [{ handle: raw }, sp] = await Promise.all([params, searchParams]);
   const p = await load(raw);
@@ -234,7 +238,10 @@ export default async function Page({ params, searchParams }: {
         const lastSync = devs.map((d) => d.lastSync).filter((d) => d !== null).sort((a, b) => b.getTime() - a.getTime())[0];
         const connected = devs.some((d) => !d.revoked);
         const month = st.monthLabel.split(' ')[0];
-        const models = st.month.models.length ? st.month.models : st.all.models;
+        // Recent first: the last 7 days unless chosen, falling back to longer periods when they're empty.
+        const picked = MODEL_PERIODS.find(([k]) => k === sp.models)?.[0];
+        const period = picked ?? (['day', 'week', 'month', 'all'] as const).find((k) => st.byModel[k].length) ?? 'week';
+        const models = st.byModel[period];
         const maxDay = Math.max(1, ...st.daily.map((d) => d.tokens));
         // List prices only, whatever rates the owner set in their dashboard, so profiles compare like with like.
         const val = summarize(st.month.usage);
@@ -280,19 +287,28 @@ export default async function Page({ params, searchParams }: {
                 <div className="cap" style={{ display: 'flex', justifyContent: 'space-between' }}><span>{day(st.daily[0].date)}</span><span>{day(st.daily.at(-1)!.date)}</span></div>
               </div>
             )}
-            {models.length > 0 && (
-              <div className="card scroll-x" style={{ padding: '8px 22px 12px' }}>
+            <div className="card scroll-x" style={{ padding: '8px 22px 12px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '14px 0 10px' }}>
+                <h2 style={h2}>By model</h2>
+                <SegLinks label="Model period" items={MODEL_PERIODS.map(([k, label]) => ({ key: k, label, href: `${base}?tab=usage&models=${k}`, on: k === period }))} />
+              </div>
+              {models.length ? (
                 <table className="tbl">
-                  <caption style={{ textAlign: 'left', padding: '14px 0 10px', ...h2 }}>By model{models === st.month.models ? `, ${st.monthLabel}` : ', all time'}</caption>
-                  <thead><tr><th scope="col">Model</th><th scope="col" className="num">Reported tokens</th></tr></thead>
+                  <caption className="sr-only">Reported tokens by model, {MODEL_PERIODS.find(([k]) => k === period)![1].toLowerCase()}</caption>
+                  <thead><tr><th scope="col">Model</th><th scope="col" className="num">Reported tokens</th><th scope="col" className="num">Last used</th></tr></thead>
                   <tbody>
-                    {models.map(([m, v]) => (
-                      <tr key={m}><td className="mono" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{m}</td><td className="num" title={`${fmt(v)} tokens`}>{compact(v)}</td></tr>
+                    {models.map((r) => (
+                      <tr key={r.model}>
+                        <td style={{ overflowWrap: 'anywhere' }}><span style={{ fontWeight: 500 }}>{modelName(r.model)}</span>{modelName(r.model) !== r.model && <span className="mono cap"> {r.model}</span>}</td>
+                        <td className="num" title={`${fmt(r.tokens)} tokens`}>{compact(r.tokens)}</td>
+                        <td className="num" style={{ whiteSpace: 'nowrap' }}>{lastUsed(r.lastUsed)}</td>
+                      </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
-            )}
+              ) : <p className="cap" style={{ padding: '4px 0 12px' }}>No reported usage {period === 'day' ? 'today (UTC) yet' : 'in the last 7 days'}.</p>}
+              <p className="cap" style={{ padding: '4px 0 8px' }}>Days are UTC and update on each sync (every 30 minutes with auto-sync).</p>
+            </div>
             <p className="cap" style={{ fontSize: 13, lineHeight: '20px' }}>
               Reported tokens come from the open-source companion on {own ? 'your' : `${first}'s`} machine. They show activity, not skill or spend.
               Verification proves the {verified.length ? verified.map((k) => VERIFIERS[k]).join(' and ') + ' ' : ''}account and plan, not the token counts.

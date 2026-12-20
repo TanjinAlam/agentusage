@@ -13,8 +13,32 @@ export function ProfileForm() {
   return (
     <>
       <HandleCard />
+      <VisibilityCard />
       <DetailsForm />
     </>
+  );
+}
+
+/** Public usage on by default; turning it off hides you from the leaderboard and your profile's Usage tab. Same switch as Privacy. */
+function VisibilityCard() {
+  const { me, setMe } = useMe();
+  const on = me!.user.isPublic;
+  const [error, setError] = useState('');
+  const toggle = () => api<MeResponse>('/me', 'PATCH', { isPublic: !on }).then((m) => { setMe(m); setError(''); }).catch((e) => setError(e.message));
+  return (
+    <section className="card col" aria-labelledby="vis-h" style={{ padding: 24, gap: 10 }}>
+      <h2 id="vis-h" className="h-card" style={{ margin: 0 }}>Profile visibility</h2>
+      <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', cursor: 'pointer' }}>
+        <input type="checkbox" className="check" checked={on} onChange={toggle} style={{ flex: 'none', marginTop: 2 }} />
+        <span className="col" style={{ gap: 4 }}>
+          <span style={{ fontWeight: 500, fontSize: 15 }}>Show my usage publicly</span>
+          <span className="muted" style={{ fontSize: 14, lineHeight: '20px' }}>
+            {on ? 'On: you appear on the leaderboard and anyone can open your Usage tab.' : 'Off: you are hidden from the leaderboard and visitors see your profile without usage.'}
+          </span>
+        </span>
+      </label>
+      {error && <p role="alert" className="err">{error}</p>}
+    </section>
   );
 }
 
