@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { collect } from './collect.js';
+import { collect, collectCode } from './collect.js';
+import { execFileSync } from 'node:child_process';
 
 const j = (...lines) => lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
 const tmp = () => mkdtempSync(join(tmpdir(), 'au-'));
@@ -120,4 +121,30 @@ test('evidence: request counts, largest request, stable digest that changes when
   writeFileSync(join(d, 'resumed.jsonl'), '');
   const [edited] = (await collect(dirs, ['claude'])).records;
   assert.notEqual(edited.digest, r.digest);
+});
+
+test('code: counts agent-written lines and the user\'s own commits, nothing else', async () => {
+  const root = tmp();
+  const repo = dir(root, 'repo');
+  const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' });
+  g('init', '-q'); g('config', 'user.email', 'me@example.com'); g('config', 'user.name', 'Me');
+  writeFileSync(join(repo, 'a.js'), 'one\ntwo\nthree\n');
+  writeFileSync(join(repo, 'package-lock.json'), '{}\n'.repeat(50));
+  g('add', '.'); g('commit', '-q', '-m', 'mine', '--date', '2026-12-24T10:00:00Z');
+  writeFileSync(join(repo, 'b.js'), 'x\n');
+  g('add', '.'); g('-c', 'user.email=other@example.com', 'commit', '-q', '-m', 'theirs', '--date', '2026-12-24T11:00:00Z');
+
+  const edit = { type: 'user', uuid: 'u1', cwd: repo, timestamp: '2026-12-24T09:00:00Z', toolUseResult: { filePath: join(repo, 'a.js'), structuredPatch: [{ lines: [' ctx', '-old', '+new1', '+new2'] }] } };
+  const create = { type: 'user', uuid: 'u2', cwd: repo, timestamp: '2026-12-24T09:05:00Z', toolUseResult: { type: 'create', filePath: join(repo, 'c.js'), content: 'a\nb\nc\nd', structuredPatch: [] } };
+  writeFileSync(join(dir(root, 'claude', 'p'), 's.jsonl'), j(edit, edit, create));
+  const patch = '*** Begin Patch\n*** Add File: d.js\n+1\n+2\n*** End Patch';
+  writeFileSync(join(dir(root, 'codex', '2026'), 'r.jsonl'), j(
+    { type: 'session_meta', payload: { cwd: repo } },
+    { timestamp: '2026-12-24T12:00:00Z', type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: `text(await tools.apply_patch(${JSON.stringify(patch)}))` } },
+  ));
+
+  const days = await collectCode({ claude: [join(root, 'claude')], codex: [join(root, 'codex')] });
+  // 2 edited + 4 created (Claude, resumed copy ignored) + 2 patched (Codex); 3 committed lines in 1 commit, lockfile and other author left out.
+  assert.deepEqual(days, [{ date: '2026-12-24', ai_lines: 8, commit_lines: 3, commits: 1 }]);
+  assert.ok(!JSON.stringify(days).includes('repo'));
 });

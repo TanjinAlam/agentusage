@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { board, compact, modelFamily, modelRows, handleOf, periodRange, sampleDevs, snapshot, type Dev } from './data.ts';
+import { aiShare, codeSum, board, compact, modelFamily, modelRows, handleOf, periodRange, sampleDevs, snapshot, type Dev, validCodeDay } from './data.ts';
 
 const all = { period: 'month', country: '', provider: '', model: '' } as const;
 
@@ -87,4 +87,21 @@ test('modelRows: tokens and last-used day per model inside the range', () => {
   ];
   assert.deepEqual(modelRows(recs, '2026-12-14', '2026-12-20'), [{ model: 'claude-opus-5-5', tokens: 15, lastUsed: '2026-12-20' }]);
   assert.deepEqual(modelRows(recs, '', '2026-12-20').map((r) => r.model), ['claude-fable-5-2', 'claude-opus-5-5']);
+});
+
+test('code line counts: sums by period, caps the agent share, rejects bad days', () => {
+  const days = [
+    { date: '2026-12-24', ai: 300, committed: 1000, commits: 4 },
+    { date: '2026-12-25', ai: 900, committed: 600, commits: 2 },
+  ];
+  const day = codeSum(days, '2026-12-25', '2026-12-25');
+  assert.deepEqual(day, { ai: 900, committed: 600, commits: 2 });
+  assert.equal(aiShare(day), 100);
+  assert.equal(aiShare(codeSum(days, '', '2026-12-25')), 75);
+  assert.equal(aiShare({ ai: 5, committed: 0, commits: 0 }), null);
+  const ok = { date: '2026-12-25', ai_lines: 10, commit_lines: 3, commits: 1 };
+  assert.ok(validCodeDay(ok, '2026-12-25'));
+  assert.ok(!validCodeDay({ ...ok, date: '2026-12-26' }, '2026-12-25'));
+  assert.ok(!validCodeDay({ ...ok, ai_lines: -1 }, '2026-12-25'));
+  assert.ok(!validCodeDay({ ...ok, commits: 1.5 }, '2026-12-25'));
 });

@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { collect, SOURCES } from './collect.js';
+import { collect, collectCode, SOURCES } from './collect.js';
 import * as autosync from './autosync.js';
 
 // node:sqlite (OpenCode reader) prints an ExperimentalWarning on some Node versions; it's noise for users.
@@ -56,6 +56,14 @@ async function gather(c) {
   if (bad?.length) throw new Error(`Unknown source ${bad.join(', ')}. Known: ${Object.keys(SOURCES).join(', ')}`);
   return collect(undefined, only);
 }
+// Line counts: agent edits from the same logs, plus the user's own commits in the repos those agents worked in.
+// Off with --no-code at login (remembered) or on any command.
+const codeOff = (c) => rest.includes('--no-code') || c?.code === false;
+const gatherCode = (c) => (codeOff(c) ? [] : collectCode(undefined, onlyFlag() ?? c?.only));
+const codeSummary = (code) => {
+  const s = code.reduce((a, d) => ({ ai: a.ai + d.ai_lines, lines: a.lines + d.commit_lines, commits: a.commits + d.commits }), { ai: 0, lines: 0, commits: 0 });
+  return `  ${'Code'.padEnd(12)} ${code.length ? `${code.length} days · ${s.ai} lines by agents · ${s.lines} lines in ${s.commits} commits` : 'none counted'}`;
+};
 const summary = (found) => Object.entries(found)
   .map(([k, v]) => `  ${SOURCES[k].padEnd(12)} ${typeof v === 'string' ? `skipped (${v})` : v ? `${v} daily records` : 'no logs found'}`).join('\n');
 
@@ -75,15 +83,15 @@ function openBrowser(url) {
 }
 
 async function sync(c, quiet = false) {
-  const { records: raw, found } = await gather(c);
+  const [{ records: raw, found }, code] = await Promise.all([gather(c), gatherCode(c)]);
   const records = withIds(raw, c.deviceId);
   let r;
-  try { r = await api(c.server, '/api/ingest', { records }, c.token); }
+  try { r = await api(c.server, '/api/ingest', { records, code }, c.token); }
   catch (e) { writeState({ ...readState(), lastRun: new Date().toISOString(), lastError: e.message }); throw e; }
   writeState({ lastRun: new Date().toISOString(), lastOk: new Date().toISOString(), records: r.accepted });
   if (quiet) { if (r.flags?.length) console.log(new Date().toISOString(), 'flagged:', r.flags.join('; ')); }
   else {
-    console.log(`Synced ${r.accepted} daily records to ${c.server}\n${summary(found)}`);
+    console.log(`Synced ${r.accepted} daily records to ${c.server}\n${summary(found)}\n${codeSummary(code)}`);
     if (r.rejected?.length) console.log(`Not counted (${r.rejected.length}):\n  ${r.rejected.slice(0, 5).join('\n  ')}`);
     if (r.flags?.length) console.log(`Flagged for review (you won't be ranked until it's cleared):\n  ${r.flags.join('\n  ')}`);
   }
@@ -173,7 +181,7 @@ const commands = {
       throw new Error(body.status === 'denied' ? '\nThe request was denied in the browser.' : '\nThe sign-in link expired. Run login again.');
     }
     mkdirSync(DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(CONFIG, JSON.stringify({ server, deviceId: r.deviceId, token: r.token, only: onlyFlag() }, null, 2), { mode: 0o600 });
+    writeFileSync(CONFIG, JSON.stringify({ server, deviceId: r.deviceId, token: r.token, only: onlyFlag(), ...(rest.includes('--no-code') ? { code: false } : {}) }, null, 2), { mode: 0o600 });
     console.log(` approved.\nSigned in to ${r.displayName}'s profile. Uploading your history…`);
     await sync(readConfig());
 
@@ -213,10 +221,10 @@ const commands = {
 
   async preview() {
     const c = readConfig();
-    const { records: raw, found } = await gather(c);
+    const [{ records: raw, found }, code] = await Promise.all([gather(c), gatherCode(c)]);
     const records = withIds(raw, c?.deviceId ?? 'unpaired');
-    console.log(JSON.stringify(records.slice(-5), null, 2));
-    console.log(`\n${records.length} daily records would be uploaded (last 5 shown). Nothing else is sent.\n${summary(found)}`);
+    console.log(JSON.stringify({ records: records.slice(-5), code: code.slice(-5) }, null, 2));
+    console.log(`\n${records.length} daily records and ${code.length} days of line counts would be uploaded (last 5 of each shown). Nothing else is sent.\n${summary(found)}\n${codeSummary(code)}`);
   },
 
   async status() {
@@ -279,7 +287,8 @@ const commands = {
 
 Run with \`npx ${PKG} <command>\`, or install once (\`npm i -g ${PKG}\`) and use \`agentusage <command>\`.
 
-  login [--name DEVICE] [--only a,b]    sign in through the browser, upload your history, offer auto-sync
+  login [--name DEVICE] [--only a,b] [--no-code]
+                                        sign in through the browser, upload your history, offer auto-sync
   sync                                  upload daily token counts now
   autosync on|off|status [--every MIN]  background sync with your OS scheduler (default every 30 min)
   watch [--every MINUTES]               keep syncing in this terminal instead
@@ -294,6 +303,9 @@ ${Object.values(SOURCES).join(', ')}.
 
 Reads each tool's local session logs. Sends source, model, UTC date and input / cached /
 output token counts per day. No prompts, code, paths or credentials.
+Also sends daily line counts: lines your agents wrote (from the same logs) and lines you
+committed (read-only \`git log\` in the repos those agents worked in, filtered to your
+git email). No code, file or repo names leave. Skip them with --no-code.
 Config: ${CONFIG}`);
   },
 };

@@ -99,6 +99,8 @@ export type UsageRecord = {
   /** When the server first received this day, and whether that was soon enough to count as live-tracked. */
   firstSeenAt?: Date; live?: boolean;
 };
+/** CLI 0.8+: one device's line counts for one UTC day. _id = deviceId:date, so a re-sync replaces the day. */
+export type CodeDay = { _id: string; userId: string; deviceId: string; date: string; ai: number; committed: number; commits: number; updatedAt: Date };
 /** A hashed request ID (Anthropic message ID, session entry, …) and who first uploaded it. */
 export type Fingerprint = { _id: string; userId: string; deviceId: string; provider: Provider; date: string };
 /** One `agentusage login` in progress (device authorization flow). */
@@ -119,6 +121,7 @@ export const db = client.db(process.env.MONGODB_DB ?? 'agentusage');
 export const profiles = db.collection<Profile>('profiles');
 export const devices = db.collection<Device>('devices');
 export const records = db.collection<UsageRecord>('records');
+export const codeDays = db.collection<CodeDay>('code_days');
 export const cliLogins = db.collection<CliLogin>('cli_logins');
 export const claims = db.collection<Claim>('claims');
 export const fingerprints = db.collection<Fingerprint>('id_fingerprints');
@@ -143,6 +146,7 @@ export function ensureIndexes() {
     devices.createIndex({ userId: 1 }),
     records.createIndex({ userId: 1, date: 1 }),
     records.createIndex({ date: 1 }),
+    codeDays.createIndex({ userId: 1, date: 1 }),
     cliLogins.createIndex({ userCode: 1 }, { unique: true }),
     cliLogins.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     profiles.createIndex({ email: 1 }),

@@ -29,7 +29,7 @@ Requires Node.js 22.13 or newer.
 
 | Command | What it does |
 |---|---|
-| `login [--name DEVICE] [--only a,b] [--no-browser]` | Sign in through the browser, upload your history, offer auto-sync. `--only` limits which tools are read and is remembered. |
+| `login [--name DEVICE] [--only a,b] [--no-code] [--no-browser]` | Sign in through the browser, upload your history, offer auto-sync. `--only` limits which tools are read and is remembered; so is `--no-code` (no line counts, see below). |
 | `sync` | Upload daily token counts now. |
 | `autosync on\|off\|status [--every MIN]` | Background sync with your OS scheduler (default every 30 minutes). |
 | `watch [--every MINUTES]` | Keep syncing in this terminal instead of in the background. |
@@ -83,6 +83,16 @@ One record per tool, model and UTC day:
 - `requests`, `max_context` and `max_output` are the day's number of API requests and its largest single request and response, so the server can check the totals are physically possible.
 - `digest` is a one-way hash over the day's requests. If a past day's logs are edited after syncing, its digest changes and the account is flagged for review.
 - `ids` are the first 16 hex characters of SHA-256 hashes of up to 20 request IDs. They reveal nothing about content, and let the server spot the same logs uploaded twice: from two of your devices (counted once) or by two accounts (flagged).
+
+### Line counts (0.8+)
+
+Alongside token records, each sync sends one row per UTC day: `{ date, ai_lines, commit_lines, commits }`.
+
+- `ai_lines`: lines added by your agents' file edits, read from the same logs (Claude Code's Edit/Write results, Codex's `apply_patch` calls).
+- `commit_lines` / `commits`: lines you added in your own commits. The CLI runs read-only `git rev-parse`, `git config user.email` and `git log --numstat` only in the folders those agent logs name — it never scans your disk — and keeps commits whose author is that repo's `user.email`. Lockfiles, build output, vendored code and commits adding over 5,000 lines are left out.
+- Only days since your oldest agent log are sent, so expired logs don't make agent-written days look hand-written.
+
+No code, file names, repo names, paths or emails leave your machine. Turn line counts off with `--no-code` (remembered when given to `login`). They're shown on your profile, not ranked.
 
 Run `npx agentusage-cli preview` to see your own records before anything is sent.
 

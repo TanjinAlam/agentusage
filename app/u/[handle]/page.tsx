@@ -9,7 +9,7 @@ import { monthYear, normalizeHandle, shortDate } from '@/lib/community';
 import { postsBy, projectsOf, publicUser, type PostCard, type ProjectView } from '@/lib/community-api';
 import { sessionProfile } from '@/lib/http';
 import { stats } from '@/lib/server';
-import { ago, compact, fmt, isoDay, PROVIDER_NAME, sharePath, VERIFIERS, type Provider, type Verifier } from '@/lib/data';
+import { ago, aiShare, compact, fmt, isoDay, PROVIDER_NAME, sharePath, VERIFIERS, type Provider, type Verifier } from '@/lib/data';
 import { fmtLitresRange, outputEquivalent, summarize, usd, waterRange } from '@/lib/usage-value';
 import { Avatar, Icon } from '@/components/ui';
 import { SegLinks } from '@/components/Rankings';
@@ -242,6 +242,8 @@ export default async function Page({ params, searchParams }: {
         const picked = MODEL_PERIODS.find(([k]) => k === sp.models)?.[0];
         const period = picked ?? (['day', 'week', 'month', 'all'] as const).find((k) => st.byModel[k].length) ?? 'week';
         const models = st.byModel[period];
+        const code = st.code[period], share = aiShare(code);
+        const periodName = MODEL_PERIODS.find(([k]) => k === period)![1].toLowerCase();
         const maxDay = Math.max(1, ...st.daily.map((d) => d.tokens));
         // List prices only, whatever rates the owner set in their dashboard, so profiles compare like with like.
         const val = summarize(st.month.usage);
@@ -287,6 +289,30 @@ export default async function Page({ params, searchParams }: {
                 <div className="cap" style={{ display: 'flex', justifyContent: 'space-between' }}><span>{day(st.daily[0].date)}</span><span>{day(st.daily.at(-1)!.date)}</span></div>
               </div>
             )}
+            <div className="card" style={cardCol(22, 14)}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <h2 style={h2}>Code</h2>
+                <SegLinks label="Code period" items={MODEL_PERIODS.map(([k, label]) => ({ key: k, label, href: `${base}?tab=usage&models=${k}`, on: k === period }))} />
+              </div>
+              {code.ai || code.commits ? (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: 16 }}>
+                  {[
+                    { v: compact(code.committed), exact: `${fmt(code.committed)} lines`, k: `lines committed, ${periodName}` },
+                    { v: share === null ? '–' : `~${share}%`, k: 'written by agents' },
+                    { v: compact(code.ai), exact: `${fmt(code.ai)} lines`, k: 'lines agents wrote' },
+                    { v: fmt(code.commits), k: code.commits === 1 ? 'commit' : 'commits' },
+                  ].map((c) => (
+                    <div key={c.k} style={cardCol(0, 2)}>
+                      <span className="mono" style={{ fontSize: 26, lineHeight: '32px', fontWeight: 500 }} title={c.exact}>{c.v}</span>
+                      <span style={{ fontSize: 14, color: 'var(--ink-muted)' }}>{c.k}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-muted)' }}>No code counted {period === 'all' ? 'yet' : `for ${periodName}`}. Line counts need companion 0.8 or later.</p>
+              )}
+              <p className="cap" style={{ margin: 0 }}>Counted on {own ? 'your' : 'their'} machine: lines added by agent edits in local logs, and {own ? 'your' : 'their'} own git commits in the repos those agents worked in. Lockfiles, build output and very large commits are left out; no code leaves the machine.</p>
+            </div>
             <div className="card scroll-x" style={{ padding: '8px 22px 12px' }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '14px 0 10px' }}>
                 <h2 style={h2}>By model</h2>
@@ -294,7 +320,7 @@ export default async function Page({ params, searchParams }: {
               </div>
               {models.length ? (
                 <table className="tbl">
-                  <caption className="sr-only">Reported tokens by model, {MODEL_PERIODS.find(([k]) => k === period)![1].toLowerCase()}</caption>
+                  <caption className="sr-only">Reported tokens by model, {periodName}</caption>
                   <thead><tr><th scope="col">Model</th><th scope="col" className="num">Reported tokens</th><th scope="col" className="num">Last used</th></tr></thead>
                   <tbody>
                     {models.map((r) => (

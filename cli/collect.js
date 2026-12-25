@@ -1,9 +1,10 @@
 // Reads token counts from local coding-agent logs. Only numbers, model ids and dates leave
 // this module — never prompts, responses, paths or file contents.
 // Counting rules follow CodexBar's local scanners (github.com/steipete/CodexBar) where it has one.
+import { execFileSync } from 'node:child_process';
 import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 
@@ -218,4 +219,121 @@ export async function collect(dirs = DEFAULT_DIRS, only = Object.keys(READERS)) 
     return { ...r, digest: 'v1:' + sha(_rows.map((x) => x.join(':')).join('\n')), ids: _rows.slice(0, ID_SAMPLE).map((x) => x[0].slice(0, 16)) };
   }).sort((a, b) => a.date.localeCompare(b.date) || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
   return { records, found };
+}
+
+// ---- Code: lines agents wrote (from the same logs) and lines the user committed (git, read-only) ----
+// Only daily totals leave this module: no code, file names, repo names, paths or emails.
+
+/** Added lines in an apply_patch body; Codex sometimes logs it inside an escaped JS/JSON string. */
+export function patchAdds(src) {
+  let n = 0;
+  for (const m of src.matchAll(/\*\*\* Begin Patch([\s\S]*?)\*\*\* End Patch/g)) {
+    const body = m[1].includes('\n') ? m[1] : m[1].replace(/\\n/g, '\n');
+    n += body.split('\n').filter((l) => l.startsWith('+')).length;
+  }
+  return n;
+}
+
+// Each reader calls add(timestamp, addedLines, cwd) per file edit the agent made.
+// ponytail: counts edits as logged, even ones later reverted or rejected; the git side is the reality check.
+const CODE_READERS = {
+  // Edit/Write tool results carry a structuredPatch (+/- lines) or, for new files, the whole content.
+  async claude(dirs, add) {
+    const seen = new Set();
+    for (const dir of dirs) for (const f of jsonl(dir)) {
+      await eachLine(f, ['"structuredPatch"'], (d) => {
+        const r = d.toolUseResult;
+        if (!r || typeof r !== 'object' || !d.uuid || seen.has(d.uuid)) return;
+        seen.add(d.uuid);
+        const lines = r.type === 'create' && typeof r.content === 'string' ? r.content.split('\n').length
+          : (r.structuredPatch ?? []).reduce((a, h) => a + (h.lines ?? []).filter((l) => l.startsWith('+')).length, 0);
+        add(d.timestamp, lines, d.cwd);
+      });
+    }
+  },
+  // apply_patch calls, either direct or wrapped in an exec tool call. The session's cwd comes from its meta/turn lines.
+  async codex(dirs, add) {
+    for (const dir of dirs) for (const f of jsonl(dir)) {
+      let cwd = null;
+      const seen = new Set();
+      await eachLine(f, ['"cwd"', 'Begin Patch'], (d) => {
+        const p = d.payload ?? {};
+        if (typeof p.cwd === 'string') cwd = p.cwd;
+        const src = typeof p.input === 'string' ? p.input : typeof p.arguments === 'string' ? p.arguments : '';
+        if (!['custom_tool_call', 'function_call'].includes(p.type) || !src.includes('*** Begin Patch') || seen.has(p.call_id)) return;
+        seen.add(p.call_id);
+        add(d.timestamp, patchAdds(src), cwd);
+      });
+    }
+  },
+};
+
+/** Lockfiles, build output and vendored code aren't anyone's writing. */
+const NOT_CODE = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|go\.sum|composer\.lock|Gemfile\.lock)$|(^|\/)(node_modules|dist|build|vendor|\.next|coverage)\/|\.(min\.js|min\.css|map|snap|lock)$/;
+/** Commits adding more than this are imports or generated code, not a day's work. */
+export const BIG_COMMIT = 5000;
+
+const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000, maxBuffer: 256e6 }).trim();
+
+/**
+ * The user's own commits in the repos their agents worked in (never a disk scan), since `since`.
+ * Read-only git commands; the author filter is each repo's configured user.email.
+ * Returns [{ date, lines }] per commit, deduped by hash across worktrees and clones.
+ */
+export function gitCommits(cwds, since) {
+  const repos = new Map();
+  for (const cwd of cwds) {
+    if (!cwd || !existsSync(cwd)) continue;
+    try {
+      const [top, common] = git(cwd, ['rev-parse', '--show-toplevel', '--git-common-dir']).split('\n');
+      repos.set(resolve(cwd, common), top); // worktrees of one repo share a common dir
+    } catch {} // not a repo
+  }
+  const seen = new Set(), out = [];
+  for (const top of repos.values()) {
+    let log;
+    try {
+      const email = git(top, ['config', 'user.email']);
+      if (!email) continue;
+      log = git(top, ['log', '--all', '--no-merges', '-F', `--author=<${email}>`, `--since=${since}T00:00:00Z`, '--format=%x01%H %at', '--numstat']);
+    } catch { continue; }
+    let cur = null;
+    const flush = () => { if (cur && cur.lines > 0 && cur.lines <= BIG_COMMIT) out.push(cur); };
+    for (const line of log.split('\n')) {
+      if (line.startsWith('\x01')) {
+        flush();
+        const [hash, t] = line.slice(1).split(' ');
+        cur = seen.has(hash) ? null : { date: new Date(Number(t) * 1000).toISOString().slice(0, 10), lines: 0 };
+        seen.add(hash);
+        continue;
+      }
+      const [added, , path] = line.split('\t');
+      if (cur && path && added !== '-' && !NOT_CODE.test(path)) cur.lines += Number(added) || 0;
+    }
+    flush();
+  }
+  return out;
+}
+
+/**
+ * One row per UTC day: { date, ai_lines, commit_lines, commits }. Only days since the oldest agent log
+ * are sent, because agents' logs expire and a day without them would read as hand-written.
+ */
+export async function collectCode(dirs = DEFAULT_DIRS, only = Object.keys(CODE_READERS), commits = gitCommits) {
+  const days = new Map(), cwds = new Set();
+  const day = (date) => days.get(date) ?? days.set(date, { date, ai_lines: 0, commit_lines: 0, commits: 0 }).get(date);
+  for (const p of only) {
+    if (!CODE_READERS[p] || !dirs[p]) continue;
+    try {
+      await CODE_READERS[p](dirs[p], (ts, lines, cwd) => {
+        const t = new Date(ts);
+        if (Number.isNaN(t.getTime())) return;
+        if (cwd) cwds.add(cwd);
+        day(t.toISOString().slice(0, 10)).ai_lines += lines;
+      });
+    } catch {} // one unreadable source must not block the rest
+  }
+  const since = [...days.keys()].sort()[0];
+  if (since) for (const c of commits(cwds, since)) if (c.date >= since) { const d = day(c.date); d.commit_lines += c.lines; d.commits += 1; }
+  return [...days.values()].filter((d) => d.ai_lines || d.commits).sort((a, b) => a.date.localeCompare(b.date));
 }
