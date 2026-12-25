@@ -2,11 +2,11 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { AnyBulkWriteOperation } from 'mongodb';
 import {
-  ago, board, COUNTRY, isoDay, modelFamily, modelRows, periodRange, PROVIDERS, sampleDevs, VERIFIERS, WATER_MIN,
-  type Dev, type Filters, type ModelRow, type Period, type Verifier,
+  ago, board, codeSum, COUNTRY, isoDay, modelFamily, modelRows, periodRange, PROVIDERS, sampleDevs, validCodeDay, VERIFIERS, WATER_MIN,
+  type CodeSum, type Dev, type Filters, type ModelRow, type Period, type Verifier,
 } from './data.ts';
 import { checkUpload, LIMITS, readEvidence, usageRatioOutlier, verifyClaude, verifyCodex, verifyCursor, VerifyError, type Flag, type Incoming, type Verification } from './trust.ts';
-import { claims, cliLogins, devices, ensureIndexes, fingerprints, notifications, profiles, records, type Profile, type UsageRecord } from './db.ts';
+import { claims, cliLogins, codeDays, devices, ensureIndexes, fingerprints, notifications, profiles, records, type Profile, type UsageRecord } from './db.ts';
 import { checkClient, PACKAGE, versionLess } from './client-integrity.ts';
 import { body, fail, HttpError, json, requireAdmin, requireProfile, sessionProfile, sha, type Route } from './http.ts';
 import { communityRoutes, ensureHandle } from './community-api.ts';
@@ -156,7 +156,12 @@ export async function stats(u: Profile) {
     const { from, to } = periodRange(p);
     return [p, modelRows(mine, from, to)];
   })) as Record<Period, ModelRow[]>;
-  return { month, all, daily, coverage, monthLabel: periodRange('month').label, evidence, byModel };
+  const lines = await codeDays.find({ userId: u._id }).toArray();
+  const code = Object.fromEntries((['day', 'week', 'month', 'all'] as const).map((p) => {
+    const { from, to } = periodRange(p);
+    return [p, codeSum(lines, from, to)];
+  })) as Record<Period, CodeSum>;
+  return { month, all, daily, coverage, monthLabel: periodRange('month').label, evidence, byModel, code };
 }
 
 async function me(u: Profile) {
@@ -209,7 +214,7 @@ const routes: Route[] = [
   ['GET', /^\/api\/me\/stats$/, async (req) => json(await stats(await requireProfile(req)))],
   ['POST', /^\/api\/me\/delete-usage$/, async (req) => {
     const u = await requireProfile(req);
-    await records.deleteMany({ userId: u._id });
+    await Promise.all([records.deleteMany({ userId: u._id }), codeDays.deleteMany({ userId: u._id })]);
     await devices.updateMany({ userId: u._id }, { $set: { revoked: true } });
     await profiles.updateOne({ _id: u._id }, { $set: { deletedUsageAt: new Date() } });
     return json(await me((await profiles.findOne({ _id: u._id }))!));
@@ -284,8 +289,12 @@ const routes: Route[] = [
     if (min && (!client.version || versionLess(client.version, min))) {
       fail(426, `This companion is out of date. Update with: npx ${PACKAGE}@latest autosync on`);
     }
-    const { records: incomingRaw } = await body(req);
+    const { records: incomingRaw, code = [] } = await body(req);
     if (!Array.isArray(incomingRaw) || incomingRaw.length > 20000) fail(400, 'records must be an array of at most 20000');
+    // CLI 0.8+: daily line counts. Self-reported like tokens; shown on profiles, not ranked.
+    if (!Array.isArray(code) || code.length > 5000 || !code.every((c: unknown) => validCodeDay(c, isoDay(new Date(Date.now() + 864e5))))) {
+      fail(400, 'code must be an array of daily line counts');
+    }
     if (incomingRaw.some((r: any) => r?.provider === 'cursor')) fail(400, `Cursor usage can only come from Cursor itself — run \`npx ${PACKAGE} verify cursor\``);
     const bad = incomingRaw.findIndex((r: any) => !validRecord(r));
     if (bad >= 0) fail(400, `Record ${bad} is malformed`);
@@ -355,6 +364,13 @@ const routes: Route[] = [
       ops.push({ updateOne: { filter: { _id: incoming[i].key }, update, upsert: true } });
     });
     if (ops.length) await records.bulkWrite(ops, { ordered: false });
+    if (code.length) {
+      // ponytail: per device; the same repo cloned on two synced machines counts its commits twice.
+      await codeDays.bulkWrite(code.map((c: any) => ({ updateOne: {
+        filter: { _id: `${d._id}:${c.date}` }, upsert: true,
+        update: { $set: { userId: d.userId, deviceId: d._id, date: c.date, ai: c.ai_lines, committed: c.commit_lines, commits: c.commits, updatedAt: now } },
+      } })), { ordered: false });
+    }
     const u = (await profiles.findOne({ _id: d.userId }))!;
     if (!u.handle && ops.length) u.handle = await ensureHandle(u); // CLI-only users still get a profile page
     const fresh = flagDetails(u, flags);

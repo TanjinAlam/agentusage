@@ -104,6 +104,22 @@ export function periodRange(p: Period, now = new Date()): { from: string; to: st
   return { from: '', to, label: 'All time since launch' };
 }
 
+export type CodeSum = { ai: number; committed: number; commits: number };
+/** Sums daily line counts in [from, to]. */
+export function codeSum(days: { date: string; ai: number; committed: number; commits: number }[], from: string, to: string): CodeSum {
+  const s = { ai: 0, committed: 0, commits: 0 };
+  for (const d of days) if (d.date >= from && d.date <= to) { s.ai += d.ai; s.committed += d.committed; s.commits += d.commits; }
+  return s;
+}
+/** Share of committed lines the agents wrote, capped at 100 (agents also write code that never gets committed). */
+export const aiShare = (c: CodeSum) => (c.committed ? Math.min(100, Math.round((c.ai / c.committed) * 100)) : null);
+const int = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max;
+/** One uploaded day of line counts: { date, ai_lines, commit_lines, commits }, sane bounds, not in the future. */
+export function validCodeDay(d: any, today: string): boolean {
+  return !!d && typeof d.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.date <= today
+    && int(d.ai_lines, 1e6) && int(d.commit_lines, 1e6) && int(d.commits, 1e4);
+}
+
 export type ModelRow = { model: string; tokens: number; lastUsed: string };
 /** Tokens per model in [from, to] with the last day each was used, most tokens first. Dates are inclusive UTC days. */
 export function modelRows(recs: { model: string; date: string; total: number }[], from: string, to: string): ModelRow[] {
