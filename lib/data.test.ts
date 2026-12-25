@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aiShare, codeSum, board, compact, modelFamily, modelRows, handleOf, periodRange, sampleDevs, snapshot, type Dev, validCodeDay } from './data.ts';
+import { aiShare, codeLine, codeSum, board, compact, modelFamily, modelRows, handleOf, periodRange, sampleDevs, snapshot, type Dev, validCodeDay } from './data.ts';
 
 const all = { period: 'month', country: '', provider: '', model: '' } as const;
 
@@ -104,4 +104,15 @@ test('code line counts: sums by period, caps the agent share, rejects bad days',
   assert.ok(!validCodeDay({ ...ok, date: '2026-12-26' }, '2026-12-25'));
   assert.ok(!validCodeDay({ ...ok, ai_lines: -1 }, '2026-12-25'));
   assert.ok(!validCodeDay({ ...ok, commits: 1.5 }, '2026-12-25'));
+});
+
+test('code line and leaderboard code columns', () => {
+  assert.equal(codeLine({ ai: 6300, committed: 7100, commits: 26 }), '7.1K lines committed this week · ~89% written by agents');
+  assert.equal(codeLine({ ai: 500, committed: 0, commits: 0 }), '');
+  const devs: Dev[] = [
+    { id: 'a', name: 'A', country: 'BD', sync: '', u: { 'claude|claude-opus': 10 }, c: { ai: 50, committed: 200 } },
+    { id: 'b', name: 'B', country: 'BD', sync: '', u: { 'claude|claude-opus': 20 } },
+  ];
+  const rows = board({ period: 'all', country: '', provider: '', model: '' }, devs);
+  assert.deepEqual(rows.map((r) => [r.name, r.committed, r.aiPct]), [['B', 0, null], ['A', 200, 25]]);
 });

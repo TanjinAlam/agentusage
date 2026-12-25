@@ -24,6 +24,7 @@ const paths = {
   external: <><path d="M9 3h4v4" /><path d="M13 3L7.5 8.5" /><path d="M11 9.5V13H3V5h3.5" /></>,
   search: <><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></>,
   close: <><path d="M4 4l8 8" /><path d="M12 4l-8 8" /></>,
+  code: <><path d="M6 4L2 8l4 4" /><path d="M10 4l4 4-4 4" /></>,
 };
 export type IconName = keyof typeof paths;
 

@@ -113,6 +113,8 @@ export function codeSum(days: { date: string; ai: number; committed: number; com
 }
 /** Share of committed lines the agents wrote, capped at 100 (agents also write code that never gets committed). */
 export const aiShare = (c: CodeSum) => (c.committed ? Math.min(100, Math.round((c.ai / c.committed) * 100)) : null);
+/** "7.1K lines committed this week · ~89% written by agents", or '' with nothing committed. For profile headers and share text. */
+export const codeLine = (c: CodeSum) => (c.committed ? `${compact(c.committed)} lines committed this week · ~${aiShare(c)}% written by agents` : '');
 const int = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max;
 /** One uploaded day of line counts: { date, ai_lines, commit_lines, commits }, sane bounds, not in the future. */
 export function validCodeDay(d: any, today: string): boolean {
@@ -150,6 +152,8 @@ export type Dev = {
   w?: Record<string, number>;
   /** "provider|family|raw model id" → tokens, for the row's top model. */
   m?: Record<string, number>;
+  /** Line counts in the period (CLI 0.8+); absent when none were synced. */
+  c?: { ai: number; committed: number };
 };
 
 export type Row = {
@@ -163,6 +167,8 @@ export type Row = {
   model: string;
   /** Key from lib/professions.ts, '' when not chosen. */
   profession: string;
+  /** Lines committed in the period and the share agents wrote (null when nothing was committed). Shown, not ranked. */
+  committed: number; aiPct: number | null;
 };
 
 export function board(f: Filters, devs: Dev[], meId?: string): Row[] {
@@ -193,6 +199,7 @@ export function board(f: Filters, devs: Dev[], meId?: string): Row[] {
       countryName: COUNTRY[x.d.country] ?? x.d.country, tokens: Math.round(x.t),
       source: PROVIDERS.filter((p) => x.used.has(p)).map((p) => PROVIDER_NAME[p]).join(' + '),
       sync: x.d.sync, verified: x.d.verified ?? [], livePct: x.d.livePct ?? 0, oe: Math.round(x.oe), model: x.model, profession: x.d.profession ?? '',
+      committed: x.d.c?.committed ?? 0, aiPct: x.d.c ? aiShare({ ...x.d.c, commits: 0 }) : null,
     }));
 }
 

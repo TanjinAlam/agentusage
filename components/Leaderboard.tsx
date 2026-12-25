@@ -152,7 +152,7 @@ export function Leaderboard() {
             <thead><tr><th scope="col" style={{ width: 56 }}>Rank</th><th scope="col">Developer</th><th scope="col">Country</th>
               {water && <><th scope="col" className="num" aria-sort="ascending" style={sorted}>Water per 1M tokens ↑</th><th scope="col" className="num">Total water</th></>}
               <th scope="col" className="num" aria-sort={water ? undefined : 'descending'} style={water ? undefined : sorted}>Tokens{water ? '' : ' ↓'}</th><th scope="col">Top model</th><th scope="col">Trust</th>
-              {!water && <><th scope="col">Source</th><th scope="col">Last sync</th></>}</tr></thead>
+              {!water && <><th scope="col" className="num">Code</th><th scope="col">Source</th><th scope="col">Last sync</th></>}</tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.rank + r.name} className={r.isMe ? 'me' : ''}>
@@ -172,6 +172,9 @@ export function Leaderboard() {
                   <ModelCell model={r.model} />
                   <td><LiveBadge pct={r.livePct} /></td>
                   {!water && <>
+                    <td className="num" style={{ whiteSpace: 'nowrap' }} title={r.committed ? `${fmt(r.committed)} lines committed, ~${r.aiPct}% written by agents (self-reported, not ranked)` : undefined}>
+                      {r.committed ? <>{compact(r.committed)} <span className="cap">· {r.aiPct}% AI</span></> : <span className="muted">—</span>}
+                    </td>
                     <td><span className="badge b-neutral">{r.source}</span></td>
                     <td className="muted" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{r.sync}</td>
                   </>}
