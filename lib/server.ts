@@ -2,7 +2,7 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { AnyBulkWriteOperation } from 'mongodb';
 import {
-  ago, board, codeSum, COUNTRY, isoDay, modelFamily, modelRows, periodRange, PROVIDERS, sampleDevs, validCodeDay, VERIFIERS, WATER_MIN,
+  ago, board, codeSum, COUNTRY, isoDay, modelFamily, modelRows, periodRange, PROVIDERS, sampleDevs, validCodeDay, CODE_DAY_CAP, VERIFIERS, WATER_MIN,
   type CodeSum, type Dev, type Filters, type ModelRow, type Period, type Verifier,
 } from './data.ts';
 import { checkUpload, LIMITS, readEvidence, usageRatioOutlier, verifyClaude, verifyCodex, verifyCursor, VerifyError, type Flag, type Incoming, type Verification } from './trust.ts';
@@ -112,9 +112,20 @@ async function devsFor(p: Period, status: 'ranked' | 'new' | 'review' = 'ranked'
   const ids = [...new Set([...usage.keys(), ...(includeId ? [includeId] : [])])];
   const [people, devs, lines] = await Promise.all([
     profiles.find({ _id: { $in: ids } }).toArray(), deviceSummaries(ids),
-    codeDays.aggregate<{ _id: string; ai: number; committed: number }>([
+    codeDays.aggregate<{ _id: string; ai: number; committed: number; shipped: number }>([
       { $match: { userId: { $in: ids }, date: dateMatch(p) } },
-      { $group: { _id: '$userId', ai: { $sum: '$ai' }, committed: { $sum: '$committed' } } },
+      // Per person and day across devices; a day is live when it first arrived within the live window after it ended.
+      { $group: {
+        _id: { u: '$userId', d: '$date' }, ai: { $sum: '$ai' }, committed: { $sum: '$committed' },
+        live: { $max: { $cond: [{ $and: [
+          { $gt: ['$firstSeenAt', null] },
+          { $lte: ['$firstSeenAt', { $add: [{ $dateFromString: { dateString: '$date' } }, (24 + LIMITS.liveWindowHours) * 3600e3] }] },
+        ] }, 1, 0] } },
+      } },
+      { $group: {
+        _id: '$_id.u', ai: { $sum: '$ai' }, committed: { $sum: '$committed' },
+        shipped: { $sum: { $multiply: ['$live', { $min: ['$ai', '$committed', CODE_DAY_CAP] }] } },
+      } },
     ]).toArray(),
   ]);
   const code = new Map(lines.map(({ _id, ...c }) => [_id, c]));
@@ -375,7 +386,7 @@ const routes: Route[] = [
       // ponytail: per device; the same repo cloned on two synced machines counts its commits twice.
       await codeDays.bulkWrite(code.map((c: any) => ({ updateOne: {
         filter: { _id: `${d._id}:${c.date}` }, upsert: true,
-        update: { $set: { userId: d.userId, deviceId: d._id, date: c.date, ai: c.ai_lines, committed: c.commit_lines, commits: c.commits, updatedAt: now } },
+        update: { $set: { userId: d.userId, deviceId: d._id, date: c.date, ai: c.ai_lines, committed: c.commit_lines, commits: c.commits, updatedAt: now }, $min: { firstSeenAt: now } },
       } })), { ordered: false });
     }
     const u = (await profiles.findOne({ _id: d.userId }))!;
@@ -447,7 +458,7 @@ const routes: Route[] = [
     const provider = (PROVIDERS as string[]).includes(q.get('provider')!) ? q.get('provider') as Filters['provider'] : '';
     const f: Filters = {
       period, country: q.get('country') ?? '', provider, model: q.get('model') ?? '', verified: q.get('trust') === 'verified' || q.get('verified') === '1',
-      metric: q.get('board') === 'water' ? 'water' : 'tokens',
+      metric: q.get('board') === 'water' ? 'water' : q.get('board') === 'code' ? 'code' : 'tokens',
     };
     const liveOnly = q.get('trust') === 'live';
     const [devs, fresh, review, meId] = await Promise.all([

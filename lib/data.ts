@@ -13,7 +13,7 @@ export type Verifier = keyof typeof VERIFIERS;
 export type Provider = keyof typeof PROVIDER_NAME;
 export const PROVIDERS = Object.keys(PROVIDER_NAME) as Provider[];
 export type Period = 'month' | 'week' | 'day' | 'all';
-export type Filters = { period: Period; country: string; provider: '' | Provider; model: string; verified?: boolean; metric?: 'tokens' | 'water' };
+export type Filters = { period: Period; country: string; provider: '' | Provider; model: string; verified?: boolean; metric?: 'tokens' | 'water' | 'code' };
 
 /** The water board ranks by efficiency, so tiny or one-off usage can't top it: entrants need this many tokens in the period. */
 export const WATER_MIN: Record<Period, number> = { day: 5e6, week: 25e6, month: 100e6, all: 100e6 };
@@ -104,6 +104,12 @@ export function periodRange(p: Period, now = new Date()): { from: string; to: st
   return { from: '', to, label: 'All time since launch' };
 }
 
+/**
+ * Code board guardrails: a day's shipped lines = min(lines agents wrote, lines committed), capped here, and only
+ * for days first synced within the live window. Line counts are easy to pad, so the cap keeps one big day from
+ * deciding the board. ponytail: flat cap; per-person baselines if gaming shows up.
+ */
+export const CODE_DAY_CAP = 3000;
 export type CodeSum = { ai: number; committed: number; commits: number };
 /** Sums daily line counts in [from, to]. */
 export function codeSum(days: { date: string; ai: number; committed: number; commits: number }[], from: string, to: string): CodeSum {
@@ -152,8 +158,8 @@ export type Dev = {
   w?: Record<string, number>;
   /** "provider|family|raw model id" → tokens, for the row's top model. */
   m?: Record<string, number>;
-  /** Line counts in the period (CLI 0.8+); absent when none were synced. */
-  c?: { ai: number; committed: number };
+  /** Line counts in the period (CLI 0.8+); absent when none were synced. shipped = Code board score (see CODE_DAY_CAP). */
+  c?: { ai: number; committed: number; shipped: number };
 };
 
 export type Row = {
@@ -169,6 +175,8 @@ export type Row = {
   profession: string;
   /** Lines committed in the period and the share agents wrote (null when nothing was committed). Shown, not ranked. */
   committed: number; aiPct: number | null;
+  /** Code board: committed lines the agents wrote, from live-synced days, capped per day; and that per 1M tokens. */
+  shipped: number; perM: number;
 };
 
 export function board(f: Filters, devs: Dev[], meId?: string): Row[] {
@@ -192,14 +200,15 @@ export function board(f: Filters, devs: Dev[], meId?: string): Row[] {
       return { d, t, oe, used, model };
     })
     // Water: lowest estimated water per token first, among entrants with enough usage and a water figure.
-    .filter((x) => x.t > 0 && (f.metric !== 'water' || (x.t >= WATER_MIN[f.period] && x.oe > 0)))
-    .sort((a, b) => (f.metric === 'water' ? a.oe / a.t - b.oe / b.t : b.t - a.t))
+    .filter((x) => x.t > 0 && (f.metric !== 'water' || (x.t >= WATER_MIN[f.period] && x.oe > 0)) && (f.metric !== 'code' || (x.d.c?.shipped ?? 0) > 0))
+    .sort((a, b) => (f.metric === 'water' ? a.oe / a.t - b.oe / b.t : f.metric === 'code' ? b.d.c!.shipped - a.d.c!.shipped || b.t - a.t : b.t - a.t))
     .map((x, i) => ({
       rank: i + 1, name: x.d.name, handle: x.d.handle, isMe: x.d.id === meId, isSample: x.d.id.startsWith('sample:'),
       countryName: COUNTRY[x.d.country] ?? x.d.country, tokens: Math.round(x.t),
       source: PROVIDERS.filter((p) => x.used.has(p)).map((p) => PROVIDER_NAME[p]).join(' + '),
       sync: x.d.sync, verified: x.d.verified ?? [], livePct: x.d.livePct ?? 0, oe: Math.round(x.oe), model: x.model, profession: x.d.profession ?? '',
       committed: x.d.c?.committed ?? 0, aiPct: x.d.c ? aiShare({ ...x.d.c, commits: 0 }) : null,
+      shipped: x.d.c?.shipped ?? 0, perM: x.t ? Math.round(((x.d.c?.shipped ?? 0) / x.t) * 1e7) / 10 : 0,
     }));
 }
 
