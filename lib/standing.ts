@@ -15,7 +15,8 @@ export const FLAG_HELP: Record<FlagRule, string> = {
 };
 
 const EVIDENCE_FROM = [0, 5]; // first companion version that sends request-level evidence (needed for live tracking)
-const isOld = (v: string) => { const [a = 0, b = 0] = v.split('.').map(Number); return a < EVIDENCE_FROM[0] || (a === EVIDENCE_FROM[0] && b < EVIDENCE_FROM[1]); };
+const isBefore = (v: string, [x, y]: number[]) => { const [a = 0, b = 0] = v.split('.').map(Number); return a < x || (a === x && b < y); };
+const isOld = (v: string) => isBefore(v, EVIDENCE_FROM);
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 export function getRankedSteps(me: MeResponse, pkg: string, now = Date.now()): Step[] {
@@ -32,6 +33,10 @@ export function getRankedSteps(me: MeResponse, pkg: string, now = Date.now()): S
         : hasUsage && stale ? 'Nothing synced in the last 24 hours.'
         : 'Days synced within 36 hours of ending count as live-tracked instead of self-reported.',
     },
+    ...(hasUsage ? [{
+      key: 'code', done: active.length > 0 && active.every((d) => !isBefore(d.version, [0, 8])), title: 'Update to show your code', cmd: `npx ${pkg}@latest autosync on`,
+      detail: 'Companion 0.8 adds lines committed and the share your agents wrote to your profile and the Code leaderboard. Daily counts only, never code.',
+    }] : []),
     { key: 'public', done: user.isPublic, title: 'Show your usage publicly', detail: 'Private usage never appears on the leaderboard.', href: '/dashboard/privacy', link: 'Privacy settings' },
     { key: 'verify', done: Object.keys(user.verified ?? {}).length > 0, title: 'Verify your Claude, ChatGPT or Cursor account', detail: 'Adds a Verified badge and skips the first-week wait. Pick the one you use.', cmd: `npx ${pkg} verify` },
   ];

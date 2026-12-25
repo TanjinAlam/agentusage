@@ -110,9 +110,19 @@ test('code line and leaderboard code columns', () => {
   assert.equal(codeLine({ ai: 6300, committed: 7100, commits: 26 }), '7.1K lines committed this week · ~89% written by agents');
   assert.equal(codeLine({ ai: 500, committed: 0, commits: 0 }), '');
   const devs: Dev[] = [
-    { id: 'a', name: 'A', country: 'BD', sync: '', u: { 'claude|claude-opus': 10 }, c: { ai: 50, committed: 200 } },
+    { id: 'a', name: 'A', country: 'BD', sync: '', u: { 'claude|claude-opus': 10 }, c: { ai: 50, committed: 200, shipped: 50 } },
     { id: 'b', name: 'B', country: 'BD', sync: '', u: { 'claude|claude-opus': 20 } },
   ];
   const rows = board({ period: 'all', country: '', provider: '', model: '' }, devs);
   assert.deepEqual(rows.map((r) => [r.name, r.committed, r.aiPct]), [['B', 0, null], ['A', 200, 25]]);
+});
+
+test('code board ranks by shipped lines and leaves out people without any', () => {
+  const devs: Dev[] = [
+    { id: 'a', name: 'A', country: 'BD', sync: '', u: { 'claude|claude-opus': 2e6 }, c: { ai: 900, committed: 1000, shipped: 900 } },
+    { id: 'b', name: 'B', country: 'BD', sync: '', u: { 'claude|claude-opus': 1e6 }, c: { ai: 4000, committed: 3000, shipped: 3000 } },
+    { id: 'c', name: 'C', country: 'BD', sync: '', u: { 'claude|claude-opus': 9e6 } },
+  ];
+  const rows = board({ period: 'all', country: '', provider: '', model: '', metric: 'code' }, devs);
+  assert.deepEqual(rows.map((r) => [r.rank, r.name, r.shipped, r.perM]), [[1, 'B', 3000, 3000], [2, 'A', 900, 450]]);
 });

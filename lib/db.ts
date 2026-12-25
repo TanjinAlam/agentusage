@@ -100,7 +100,9 @@ export type UsageRecord = {
   firstSeenAt?: Date; live?: boolean;
 };
 /** CLI 0.8+: one device's line counts for one UTC day. _id = deviceId:date, so a re-sync replaces the day. */
-export type CodeDay = { _id: string; userId: string; deviceId: string; date: string; ai: number; committed: number; commits: number; updatedAt: Date };
+export type CodeDay = { _id: string; userId: string; deviceId: string; date: string; ai: number; committed: number; commits: number; updatedAt: Date;
+  /** When this device first sent the day (absent before Dec 2026's Code board); decides whether it counts there. */
+  firstSeenAt?: Date };
 /** A hashed request ID (Anthropic message ID, session entry, …) and who first uploaded it. */
 export type Fingerprint = { _id: string; userId: string; deviceId: string; provider: Provider; date: string };
 /** One `agentusage login` in progress (device authorization flow). */
