@@ -4,12 +4,12 @@ import { cache } from 'react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
-import { devices, profiles, records } from '@/lib/db';
+import { codeDays, devices, profiles, records } from '@/lib/db';
 import { monthYear, normalizeHandle, shortDate } from '@/lib/community';
 import { postsBy, projectsOf, publicUser, type PostCard, type ProjectView } from '@/lib/community-api';
 import { sessionProfile } from '@/lib/http';
 import { stats } from '@/lib/server';
-import { ago, aiShare, compact, fmt, isoDay, PROVIDER_NAME, sharePath, VERIFIERS, type Provider, type Verifier } from '@/lib/data';
+import { ago, aiShare, codeLine, codeSum, compact, fmt, periodRange, isoDay, PROVIDER_NAME, sharePath, VERIFIERS, type Provider, type Verifier } from '@/lib/data';
 import { fmtLitresRange, outputEquivalent, summarize, usd, waterRange } from '@/lib/usage-value';
 import { Avatar, Icon } from '@/components/ui';
 import { SegLinks } from '@/components/Rankings';
@@ -22,12 +22,17 @@ const TABS = [['overview', 'Overview'], ['projects', 'Projects'], ['writing', 'W
 type Tab = (typeof TABS)[number][0];
 
 const load = cache((raw: string) => profiles.findOne({ handle: normalizeHandle(raw) }));
+/** This week's line counts as a one-liner for the header, share text and link previews; '' when private or none. */
+const weekCode = cache(async (userId: string) => {
+  const { from, to } = periodRange('week');
+  return codeLine(codeSum(await codeDays.find({ userId, date: { $gte: from, $lte: to } }).toArray(), from, to));
+});
 
 export async function generateMetadata({ params }: { params: Promise<{ handle: string }> }): Promise<Metadata> {
   const p = await load((await params).handle);
   if (!p?.handle) return { title: 'Profile not found · Agent Usage' };
   const title = `${p.displayName || p.handle} (@${p.handle}) · Agent Usage`;
-  const description = p.headline || undefined;
+  const description = [p.headline, p.isPublic ? await weekCode(p._id) : ''].filter(Boolean).join(' · ') || undefined;
   return {
     title, description,
     openGraph: { type: 'profile', siteName: 'Agent Usage', title, description, url: `/u/${p.handle}` },
@@ -78,11 +83,12 @@ export default async function Page({ params, searchParams }: {
   // ponytail: stats() also ranks against the whole board (two aggregations per Usage view, like /api/leaderboard);
   // compute the totals without ranks if public profile traffic makes that heavy.
   // ponytail: postsBy caps at 50, so the Writing count tops out there; paginate when someone writes more.
-  const [projects, posts, usage, st, devs] = await Promise.all([
+  const [projects, posts, usage, st, devs, code] = await Promise.all([
     projectsOf(p._id), postsBy(p._id),
     p.isPublic ? publicUsage(p._id) : null,
     tab === 'usage' && showUsage ? stats(p) : null,
     tab === 'usage' && showUsage ? devices.find({ userId: p._id }).toArray() : [],
+    p.isPublic ? weekCode(p._id) : '',
   ]);
   const verified = (Object.keys(p.verified ?? {}) as Verifier[]).filter((k) => k in VERIFIERS);
   const tools = [...new Set([...projects.flatMap((x) => x.tools), ...(usage?.providers.map((k) => PROVIDER_NAME[k]).filter(Boolean) ?? [])])];
@@ -109,6 +115,7 @@ export default async function Page({ params, searchParams }: {
           </div>
           {user.headline && <p style={{ fontSize: 17, lineHeight: '26px' }}>{user.headline}</p>}
           <span style={{ fontSize: 14, color: 'var(--ink-muted)' }}>{[user.location, `Joined ${joined}`].filter(Boolean).join(' · ')}</span>
+          {code && <Link href={`${base}?tab=usage&models=week`} className="link-quiet" style={{ fontSize: 14, fontWeight: 500 }}><Icon name="code" size={14} /> {code}</Link>}
           {(verified.length > 0 || tools.length > 0) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
               {verified.map((k) => <span key={k} className="badge b-accent"><Icon name="check" size={12} />Verified {VERIFIERS[k]} account</span>)}
@@ -118,7 +125,7 @@ export default async function Page({ params, searchParams }: {
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {own && <Link className="btn btn-secondary" href="/dashboard/profile">Edit profile</Link>}
-          <ShareButton path={sharePath(p.handle, p.isPublic)} text={p.isPublic ? `${user.displayName}'s AI coding agent usage on Agent Usage` : 'The AI coding agent usage leaderboard on Agent Usage'} />
+          <ShareButton path={sharePath(p.handle, p.isPublic)} text={p.isPublic ? `${user.displayName}'s AI coding agent usage on Agent Usage${code ? `: ${code}` : ''}` : 'The AI coding agent usage leaderboard on Agent Usage'} />
         </div>
       </section>
 

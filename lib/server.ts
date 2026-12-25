@@ -110,12 +110,19 @@ async function devsFor(p: Period, status: 'ranked' | 'new' | 'review' = 'ranked'
     x.t += s.t; x.l += s.l; live.set(s._id.u, x);
   }
   const ids = [...new Set([...usage.keys(), ...(includeId ? [includeId] : [])])];
-  const [people, devs] = await Promise.all([profiles.find({ _id: { $in: ids } }).toArray(), deviceSummaries(ids)]);
+  const [people, devs, lines] = await Promise.all([
+    profiles.find({ _id: { $in: ids } }).toArray(), deviceSummaries(ids),
+    codeDays.aggregate<{ _id: string; ai: number; committed: number }>([
+      { $match: { userId: { $in: ids }, date: dateMatch(p) } },
+      { $group: { _id: '$userId', ai: { $sum: '$ai' }, committed: { $sum: '$committed' } } },
+    ]).toArray(),
+  ]);
+  const code = new Map(lines.map(({ _id, ...c }) => [_id, c]));
   const real = people
     .filter((u) => u._id === includeId || (u.isPublic && u.country && standing(u, devs.get(u._id)?.firstPair ?? null).status === status))
     .map((u) => ({
       id: u._id, name: u.displayName, handle: u.handle, country: u.country ?? '', profession: u.profession, sync: ago(devs.get(u._id)?.lastSync?.toISOString()),
-      u: usage.get(u._id) ?? {}, w: water.get(u._id) ?? {}, m: models.get(u._id) ?? {}, verified: verifiedOf(u),
+      u: usage.get(u._id) ?? {}, w: water.get(u._id) ?? {}, m: models.get(u._id) ?? {}, c: code.get(u._id), verified: verifiedOf(u),
       livePct: live.get(u._id)?.t ? Math.round((live.get(u._id)!.l / live.get(u._id)!.t) * 100) : 0,
     }));
   return SAMPLE && status === 'ranked' ? [...real, ...sampleDevs(p)] : real;
